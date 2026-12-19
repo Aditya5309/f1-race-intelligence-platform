@@ -26,22 +26,22 @@ def _make_row(**overrides) -> dict:
     """Return a minimal valid result row; override any field as needed."""
     base = {
         "resultId":      1,
-        "raceId":        18,
-        "driverId":      1,
-        "constructorId": 1,
-        "number":        22,
+        "raceId":        9001,
+        "driverId":      9001,
+        "constructorId": 9001,
+        "number":        99,
         "grid":          1,
         "position":      1.0,
         "positionText":  "1",
         "positionOrder": 1,
         "points":        25.0,
         "laps":          57,
-        "time":          "1:34:50.616",
-        "milliseconds":  5690616.0,
+        "time":          "1:40:00.000",
+        "milliseconds":  6000000.0,
         "fastestLap":    39.0,
         "rank":          2.0,
-        "fastestLapTime": "1:27.452",
-        "fastestLapSpeed": 218.3,
+        "fastestLapTime": "1:30.000",
+        "fastestLapSpeed": 200.0,
         "statusId":      1,
     }
     base.update(overrides)
@@ -265,14 +265,14 @@ def _make_qualifying_row(**overrides) -> dict:
     """Return a minimal valid qualifying row; override any field as needed."""
     base = {
         "qualifyId":     1,
-        "raceId":        18,
-        "driverId":      1,
-        "constructorId": 1,
-        "number":        22,
+        "raceId":        9001,
+        "driverId":      9001,
+        "constructorId": 9001,
+        "number":        99,
         "position":      1,
-        "q1":            "1:26.572",
-        "q2":            "1:25.187",
-        "q3":            "1:26.714",
+        "q1":            "1:30.000",
+        "q2":            "1:29.000",
+        "q3":            "1:28.000",
     }
     base.update(overrides)
     return base
@@ -288,9 +288,9 @@ class TestCleanQualifying:
 
     def test_q1_q2_q3_left_as_raw_strings(self):
         df = clean_qualifying(_df(_make_qualifying_row()))
-        assert df.loc[0, "q1"] == "1:26.572"
-        assert df.loc[0, "q2"] == "1:25.187"
-        assert df.loc[0, "q3"] == "1:26.714"
+        assert df.loc[0, "q1"] == "1:30.000"
+        assert df.loc[0, "q2"] == "1:29.000"
+        assert df.loc[0, "q3"] == "1:28.000"
 
     def test_null_q3_preserved_not_imputed(self):
         """A driver eliminated in Q2 has no Q3 time -- this is informative, not missing."""

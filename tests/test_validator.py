@@ -28,9 +28,9 @@ def _make_row(**overrides) -> dict:
     """Return a minimal *cleaned* result row (post clean_results output)."""
     base = {
         "resultId":      1,
-        "raceId":        18,
-        "driverId":      1,
-        "constructorId": 1,
+        "raceId":        9001,
+        "driverId":      9001,
+        "constructorId": 9001,
         "grid":          1,
         "position":      pd.NA,
         "positionText":  "1",
@@ -155,7 +155,7 @@ class TestNonNullIds:
 
 class TestDuplicateEntries:
     def test_duplicate_pair_raises(self):
-        rows = _df(_make_row(), _make_row())  # same raceId=18, driverId=1
+        rows = _df(_make_row(), _make_row())  # same raceId=9001, driverId=9001
         with pytest.raises(ValueError, match="duplicate"):
             validate_results(rows)
 
@@ -342,14 +342,14 @@ def _make_qualifying_row(**overrides) -> dict:
     """Return a minimal *cleaned* qualifying row (post clean_qualifying output)."""
     base = {
         "qualifyId":     1,
-        "raceId":        18,
-        "driverId":      1,
-        "constructorId": 1,
-        "number":        22,
+        "raceId":        9001,
+        "driverId":      9001,
+        "constructorId": 9001,
+        "number":        99,
         "position":      1,
-        "q1":            "1:26.572",
-        "q2":            "1:25.187",
-        "q3":            "1:26.714",
+        "q1":            "1:30.000",
+        "q2":            "1:29.000",
+        "q3":            "1:28.000",
     }
     base.update(overrides)
     return base

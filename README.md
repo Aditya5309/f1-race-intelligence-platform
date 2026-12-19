@@ -193,7 +193,7 @@ Full stage-by-stage breakdown (module, output artifact, and what each stage guar
 
 ## 8. Installation & Quick Start
 
-**Prerequisites:** Python ≥ 3.11. That's it for *serving* — the committed `artifacts/` tree ships a frozen model bundle and features snapshot, so a fresh clone can install and serve predictions immediately. The Ergast-format CSV files in `data/` (not committed to git) are only needed to rebuild the datasets or retrain from scratch.
+**Prerequisites:** Python ≥ 3.11. That's it for *serving* — the committed `artifacts/` tree ships a frozen model bundle and features snapshot, so a fresh clone can install and serve predictions immediately. The Ergast-format CSV files in `data/` (not committed to git) are only needed to rebuild the datasets or retrain from scratch. The committed `artifacts/` files are derived from third-party data and carry their own terms; see [DATA_NOTICE.md](DATA_NOTICE.md).
 
 ```bash
 # Install
@@ -429,10 +429,10 @@ The dashboard has grown to eight pages; five are illustrated below (Compare Driv
 
 ## 18. License
 
-This project is licensed under the [MIT License](LICENSE). The underlying historical data follows the Ergast schema and is not distributed with this repository; obtain it separately and note its own terms of use.
+The code in this repository is licensed under the [MIT License](LICENSE). The data is not covered by that licence. The `artifacts/` tree ships data derived from jolpica-F1, an Ergast-lineage historical dataset, OpenStreetMap and Open-Meteo, and each source has its own terms, several of them non-commercial or share-alike. Read [DATA_NOTICE.md](DATA_NOTICE.md) before reusing or redistributing any file under `artifacts/`. The raw `data/` tree is not committed to git, but a copy is published as the `data-seed` release asset, which the notice also covers.
 
 ---
 
 ## 19. Acknowledgements
 
-Historical race data follows the schema of the [Ergast Motor Racing Database](http://ergast.com/mrd/) (deprecated end of 2024; community continuations exist). Formula 1 and related marks belong to their respective owners; this is an unaffiliated educational/portfolio project.
+Historical race data follows the schema of the Ergast Motor Racing Database (deprecated end of 2024; its original site no longer serves its terms). Results since 2025 come from [jolpica-F1](https://github.com/jolpica/jolpica-f1), circuit outlines are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), and race-day weather is from [Open-Meteo.com](https://open-meteo.com/). Licences, attribution and what could not be verified are in [DATA_NOTICE.md](DATA_NOTICE.md). Formula 1 and related marks belong to their respective owners; this is an unaffiliated educational/portfolio project.
