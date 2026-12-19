@@ -1,10 +1,9 @@
 """
 Tests for scripts/ingest_jolpica.py.
 
-No live network calls — fixtures below mirror the REAL jolpica-f1 JSON
-shapes verified directly against api.jolpi.ca while building this script
-(2026 rounds 7-9: 22 results/qualifying rows, "R" positionText for
-non-classified drivers, FastestLap/Time blocks present for finishers).
+No live network calls — fixtures below are synthetic values with a structure modelled on the
+jolpica-f1 JSON ("R" positionText for non-classified drivers, FastestLap/Time
+blocks present for finishers). No value comes from the source.
 
 scripts/ is not a package (mirrors every other scripts/*.py — none have
 tests either except promote_model.py, which set this importlib pattern),
@@ -48,7 +47,7 @@ def test_normalize_finish_classified_row():
 
 def test_normalize_finish_non_classified_row():
     """jolpica already uses Ergast's own "R" code for every non-classified
-    row (verified live) — this must NOT be reinterpreted as historical
+    row (modelled on the source) — this must NOT be reinterpreted as historical
     Ergast "N" (Did Not Start); it's taken at face value and bucketed into
     the existing generic "Retired" statusId (31), never invented."""
     position, position_text, status_id = ingest_jolpica.normalize_finish("R")
@@ -91,31 +90,31 @@ def test_normalize_finish_downstream_classification_is_correct(tmp_path):
 def drivers_df():
     return pd.DataFrame({
         "driverId": [1, 2, 3],
-        "driverRef": ["hamilton", "verstappen", "russell"],
-        "forename": ["Lewis", "Max", "George"],
-        "surname": ["Hamilton", "Verstappen", "Russell"],
+        "driverRef": ["driver_a", "driver_b", "driver_c"],
+        "forename": ["Test", "Test", "Test"],
+        "surname": ["A", "B", "C"],
     })
 
 
 def test_id_reconciler_resolves_existing_ref(drivers_df):
     reconciler = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
-    assert reconciler.resolve("hamilton", {"forename": "Lewis"}) == 1
+    assert reconciler.resolve("driver_a", {"forename": "Test"}) == 1
     assert reconciler.new_rows == []
 
 
 def test_id_reconciler_mints_new_id_for_new_ref(drivers_df):
     reconciler = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
-    new_id = reconciler.resolve("piastri", {"forename": "Oscar", "surname": "Piastri"})
+    new_id = reconciler.resolve("driver_x", {"forename": "Test", "surname": "X"})
     assert new_id == 4   # max(1,2,3) + 1
     assert reconciler.new_rows == [
-        {"driverId": 4, "driverRef": "piastri", "forename": "Oscar", "surname": "Piastri"}
+        {"driverId": 4, "driverRef": "driver_x", "forename": "Test", "surname": "X"}
     ]
 
 
 def test_id_reconciler_mints_sequential_ids_for_multiple_new_refs(drivers_df):
     reconciler = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
-    first = reconciler.resolve("piastri", {})
-    second = reconciler.resolve("antonelli", {})
+    first = reconciler.resolve("driver_x", {})
+    second = reconciler.resolve("driver_y", {})
     assert (first, second) == (4, 5)
     assert len(reconciler.new_rows) == 2
 
@@ -125,8 +124,8 @@ def test_id_reconciler_same_new_ref_resolves_to_same_id(drivers_df):
     must resolve to the same newly-minted ID both times, not two different
     ones — resolve() is called once per row in each payload."""
     reconciler = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
-    first = reconciler.resolve("piastri", {"forename": "Oscar"})
-    second = reconciler.resolve("piastri", {"forename": "Oscar"})
+    first = reconciler.resolve("driver_x", {"forename": "Test"})
+    second = reconciler.resolve("driver_x", {"forename": "Test"})
     assert first == second == 4
     assert len(reconciler.new_rows) == 1
 
@@ -209,34 +208,34 @@ def test_resolve_upcoming_qualifying_target_none_when_no_upcoming_race():
 
 
 # ---------------------------------------------------------------------------
-# build_results_rows — real jolpica JSON shape (verified live)
+# build_results_rows — synthetic values, jolpica JSON shape
 # ---------------------------------------------------------------------------
 
 _RAW_RESULT_FINISHER = {
-    "number": "44", "position": "1", "positionText": "1", "points": "25",
-    "Driver": {"driverId": "hamilton", "givenName": "Lewis", "familyName": "Hamilton",
-               "code": "HAM", "permanentNumber": "44", "dateOfBirth": "1985-01-07",
-               "nationality": "British", "url": "http://x/Lewis_Hamilton"},
-    "Constructor": {"constructorId": "ferrari", "name": "Ferrari",
-                    "nationality": "Italian", "url": "http://x/Ferrari"},
-    "grid": "2", "laps": "66", "status": "Finished",
-    "Time": {"millis": "5548105", "time": "1:32:28.105"},
-    "FastestLap": {"rank": "1", "lap": "44", "Time": {"time": "1:20.122"}},
+    "number": "71", "position": "1", "positionText": "1", "points": "25",
+    "Driver": {"driverId": "driver_a", "givenName": "Test", "familyName": "A",
+               "code": "AAA", "permanentNumber": "71", "dateOfBirth": "2000-01-01",
+               "nationality": "Testish", "url": "https://example.invalid/driver_a"},
+    "Constructor": {"constructorId": "team_x", "name": "Team X",
+                    "nationality": "Testish", "url": "https://example.invalid/team_x"},
+    "grid": "2", "laps": "60", "status": "Finished",
+    "Time": {"millis": "5400000", "time": "1:30:00.000"},
+    "FastestLap": {"rank": "1", "lap": "30", "Time": {"time": "1:20.000"}},
 }
 
 _RAW_RESULT_RETIRED = {
-    "number": "14", "position": "18", "positionText": "R", "points": "0",
-    "Driver": {"driverId": "alonso", "givenName": "Fernando", "familyName": "Alonso",
-               "code": "ALO", "permanentNumber": "14", "dateOfBirth": "1981-07-29",
-               "nationality": "Spanish", "url": "http://x/Fernando_Alonso"},
-    "Constructor": {"constructorId": "aston_martin", "name": "Aston Martin",
-                    "nationality": "British", "url": "http://x/Aston_Martin"},
+    "number": "72", "position": "18", "positionText": "R", "points": "0",
+    "Driver": {"driverId": "driver_e", "givenName": "Test", "familyName": "E",
+               "code": "EEE", "permanentNumber": "72", "dateOfBirth": "2000-01-02",
+               "nationality": "Testish", "url": "https://example.invalid/driver_e"},
+    "Constructor": {"constructorId": "team_y", "name": "Team Y",
+                    "nationality": "Testish", "url": "https://example.invalid/team_y"},
     "grid": "10", "laps": "40", "status": "Retired",
 }
 
 
 def test_build_results_rows_finisher(drivers_df):
-    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["mercedes"]})
+    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["team_m"]})
     drivers = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
     constructors = ingest_jolpica.IdReconciler(constructors_df, "constructorId", "constructorRef")
 
@@ -247,18 +246,18 @@ def test_build_results_rows_finisher(drivers_df):
     row = rows[0]
     assert row["resultId"] == 500
     assert row["raceId"] == 9001
-    assert row["driverId"] == 1          # existing "hamilton" ref -> driverId 1
-    assert row["constructorId"] == 2     # new "ferrari" ref -> minted id (max 1 + 1)
+    assert row["driverId"] == 1          # existing "driver_a" ref -> driverId 1
+    assert row["constructorId"] == 2     # new "team_x" ref -> minted id (max 1 + 1)
     assert row["position"] == "1"
     assert row["positionOrder"] == 1
     assert row["statusId"] == ingest_jolpica.GENERIC_FINISHED_STATUS_ID
-    assert row["milliseconds"] == "5548105"
-    assert row["fastestLapTime"] == "1:20.122"
+    assert row["milliseconds"] == "5400000"
+    assert row["fastestLapTime"] == "1:20.000"
     assert row["fastestLapSpeed"] == ingest_jolpica.NA_TOKEN  # jolpica never provides this
 
 
 def test_build_results_rows_retired_gets_generic_status(drivers_df):
-    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["mercedes"]})
+    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["team_m"]})
     drivers = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
     constructors = ingest_jolpica.IdReconciler(constructors_df, "constructorId", "constructorRef")
 
@@ -270,13 +269,13 @@ def test_build_results_rows_retired_gets_generic_status(drivers_df):
     assert row["position"] == ingest_jolpica.NA_TOKEN
     assert row["positionText"] == "R"
     assert row["statusId"] == ingest_jolpica.GENERIC_RETIRED_STATUS_ID
-    assert drivers.new_rows[0]["driverRef"] == "alonso"
+    assert drivers.new_rows[0]["driverRef"] == "driver_e"
 
 
 def test_build_results_rows_positionorder_matches_array_order(drivers_df):
     """jolpica's Results array is already finish-order sorted (verified
     live) — positionOrder is derived from array position, not re-sorted."""
-    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["mercedes"]})
+    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["team_m"]})
     drivers = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
     constructors = ingest_jolpica.IdReconciler(constructors_df, "constructorId", "constructorRef")
 
@@ -289,7 +288,7 @@ def test_build_results_rows_positionorder_matches_array_order(drivers_df):
 
 
 # ---------------------------------------------------------------------------
-# build_qualifying_rows — real jolpica JSON shape, including partial-session
+# build_qualifying_rows — synthetic values, jolpica JSON shape, including partial-session
 # states (a driver eliminated in Q1 has no Q2/Q3; eliminated in Q2 has no
 # Q3) — the normal, expected shape of EVERY qualifying session (15 of 20
 # drivers never see Q3), not a special "session in progress" case. First
@@ -298,40 +297,40 @@ def test_build_results_rows_positionorder_matches_array_order(drivers_df):
 # ---------------------------------------------------------------------------
 
 _RAW_QUALIFYING_ALL_SESSIONS = {
-    "number": "1", "position": "1",
-    "Driver": {"driverId": "max_verstappen", "givenName": "Max", "familyName": "Verstappen",
-               "code": "VER", "permanentNumber": "1", "dateOfBirth": "1997-09-30",
-               "nationality": "Dutch", "url": "http://x/Max_Verstappen"},
-    "Constructor": {"constructorId": "red_bull", "name": "Red Bull",
-                    "nationality": "Austrian", "url": "http://x/Red_Bull"},
-    "Q1": "1:29.000", "Q2": "1:28.500", "Q3": "1:28.000",
+    "number": "71", "position": "1",
+    "Driver": {"driverId": "driver_f", "givenName": "Test", "familyName": "F",
+               "code": "FFF", "permanentNumber": "71", "dateOfBirth": "2000-01-03",
+               "nationality": "Testish", "url": "https://example.invalid/driver_f"},
+    "Constructor": {"constructorId": "team_z", "name": "Team Z",
+                    "nationality": "Testish", "url": "https://example.invalid/team_z"},
+    "Q1": "1:30.001", "Q2": "7:11.222", "Q3": "1:30.003",
 }
 
 _RAW_QUALIFYING_ELIMINATED_Q2 = {
-    "number": "14", "position": "12",
-    "Driver": {"driverId": "alonso", "givenName": "Fernando", "familyName": "Alonso",
-               "code": "ALO", "permanentNumber": "14", "dateOfBirth": "1981-07-29",
-               "nationality": "Spanish", "url": "http://x/Fernando_Alonso"},
-    "Constructor": {"constructorId": "aston_martin", "name": "Aston Martin",
-                    "nationality": "British", "url": "http://x/Aston_Martin"},
-    "Q1": "1:29.800", "Q2": "1:29.400",
-    # no Q3 key — eliminated in Q2, exactly like the real jolpica payload.
+    "number": "72", "position": "12",
+    "Driver": {"driverId": "driver_e", "givenName": "Test", "familyName": "E",
+               "code": "EEE", "permanentNumber": "72", "dateOfBirth": "2000-01-02",
+               "nationality": "Testish", "url": "https://example.invalid/driver_e"},
+    "Constructor": {"constructorId": "team_y", "name": "Team Y",
+                    "nationality": "Testish", "url": "https://example.invalid/team_y"},
+    "Q1": "7:11.333", "Q2": "1:30.102",
+    # no Q3 key — eliminated in Q2, as in the source's response shape.
 }
 
 _RAW_QUALIFYING_ELIMINATED_Q1 = {
-    "number": "27", "position": "18",
-    "Driver": {"driverId": "hulkenberg", "givenName": "Nico", "familyName": "Hulkenberg",
-               "code": "HUL", "permanentNumber": "27", "dateOfBirth": "1987-08-19",
-               "nationality": "German", "url": "http://x/Nico_Hulkenberg"},
-    "Constructor": {"constructorId": "haas", "name": "Haas F1 Team",
-                    "nationality": "American", "url": "http://x/Haas"},
-    "Q1": "1:30.500",
+    "number": "73", "position": "18",
+    "Driver": {"driverId": "driver_g", "givenName": "Test", "familyName": "G",
+               "code": "GGG", "permanentNumber": "73", "dateOfBirth": "2000-01-04",
+               "nationality": "Testish", "url": "https://example.invalid/driver_g"},
+    "Constructor": {"constructorId": "team_w", "name": "Team W",
+                    "nationality": "Testish", "url": "https://example.invalid/team_w"},
+    "Q1": "1:30.201",
     # no Q2/Q3 keys — eliminated in Q1.
 }
 
 
 def test_build_qualifying_rows_all_sessions_present(drivers_df):
-    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["mercedes"]})
+    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["team_m"]})
     drivers = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
     constructors = ingest_jolpica.IdReconciler(constructors_df, "constructorId", "constructorRef")
 
@@ -343,16 +342,16 @@ def test_build_qualifying_rows_all_sessions_present(drivers_df):
     assert row["qualifyId"] == 700
     assert row["raceId"] == 9001
     assert row["position"] == "1"
-    assert row["q1"] == "1:29.000"
-    assert row["q2"] == "1:28.500"
-    assert row["q3"] == "1:28.000"
+    assert row["q1"] == "1:30.001"
+    assert row["q2"] == "7:11.222"
+    assert row["q3"] == "1:30.003"
 
 
 def test_build_qualifying_rows_partial_session_states_get_na_token(drivers_df):
     """Q1 done for everyone, Q2/Q3 only for those who advanced. Missing
     sessions become NA_TOKEN, never fabricated or dropped — same discipline
     as every other informative-missingness column in this project."""
-    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["mercedes"]})
+    constructors_df = pd.DataFrame({"constructorId": [1], "constructorRef": ["team_m"]})
     drivers = ingest_jolpica.IdReconciler(drivers_df, "driverId", "driverRef")
     constructors = ingest_jolpica.IdReconciler(constructors_df, "constructorId", "constructorRef")
 
@@ -362,15 +361,15 @@ def test_build_qualifying_rows_partial_session_states_get_na_token(drivers_df):
     )
 
     eliminated_q2_row = rows[1]
-    assert eliminated_q2_row["q1"] == "1:29.800"
-    assert eliminated_q2_row["q2"] == "1:29.400"
+    assert eliminated_q2_row["q1"] == "7:11.333"
+    assert eliminated_q2_row["q2"] == "1:30.102"
     assert eliminated_q2_row["q3"] == ingest_jolpica.NA_TOKEN
 
     eliminated_q1_row = rows[2]
-    assert eliminated_q1_row["q1"] == "1:30.500"
+    assert eliminated_q1_row["q1"] == "1:30.201"
     assert eliminated_q1_row["q2"] == ingest_jolpica.NA_TOKEN
     assert eliminated_q1_row["q3"] == ingest_jolpica.NA_TOKEN
-    assert drivers.new_rows[-1]["driverRef"] == "hulkenberg"
+    assert drivers.new_rows[-1]["driverRef"] == "driver_g"
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +385,7 @@ def test_write_ingest_report_writes_summary_and_new_row_csvs(tmp_path):
     }]
     skipped = [{"year": 2026, "round": 11, "name": "Future GP"}]
     new_results_rows = [{"resultId": 1, "raceId": 9001}, {"resultId": 2, "raceId": 9001}]
-    new_drivers = [{"driverId": 4, "driverRef": "piastri"}]
+    new_drivers = [{"driverId": 4, "driverRef": "driver_x"}]
 
     returned = ingest_jolpica.write_ingest_report(
         report_dir, dry_run=False, ingested=ingested, skipped=skipped,

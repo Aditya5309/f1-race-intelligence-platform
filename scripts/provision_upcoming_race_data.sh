@@ -26,13 +26,19 @@
 #     with no data/ and always takes the download branch. The check still
 #     matters for local runs / any other environment where data/ might
 #     already exist from a previous invocation — harmless either way.
-#   - Backfilling and rebuilding are safe to repeat: ingest_jolpica.py only
-#     ever adds missing completed races, and build_interim/build_dataset
+#   - Backfilling and rebuilding are safe to repeat: ingest_jolpica.py adds
+#     missing races and syncs the calendar, never changes stored results
+#     without --refetch (it fails instead), and build_interim/build_dataset
 #     are pure, deterministic rebuilds from whatever data/ already holds.
 #
 # Exit code reflects whether the DATA IS USABLE afterward — the caller
 # (scripts/render_build.sh) still does not let that fail the overall
-# build (see that script's own comment).
+# build (see that script's own comment):
+#   0  data is usable and was refreshed from the source
+#   1  data is missing or unusable
+#   2  data is usable but STALE: ingest_jolpica.py refused to write (a guard
+#      failed, or the source was unreachable), so the last good snapshot is
+#      what gets served. The caller must report this loudly, not as success.
 
 set -uo pipefail   # deliberately no -e: report and continue past one
                     # failed sub-step (a partially refreshed data/ tree is
@@ -49,6 +55,7 @@ ASSET_URL="https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ASSET_N
 REQUIRED_CSVS=(races drivers constructors circuits driver_standings constructor_standings status qualifying results)
 
 status=0
+ingest_failed=0
 
 if [ ! -f data/races.csv ]; then
     echo "data/ not present — downloading the '${RELEASE_TAG}' release snapshot..."
@@ -73,12 +80,23 @@ done
 if [ "$status" -eq 0 ]; then
     echo "Backfilling any races completed since this data snapshot was taken..."
     if ! python scripts/ingest_jolpica.py; then
+        ingest_failed=1
         echo "WARNING: ingest_jolpica.py failed — continuing with the snapshot as-is (may not reflect the most recent race weekend)." >&2
+        # What the guards objected to, from the report the run always writes.
+        python - <<'PY' >&2 || true
+import json
+try:
+    for problem in json.load(open("ingest_report/summary.json")).get("problems", []):
+        print("  ingest problem:", " ".join(str(problem).splitlines()))
+except Exception as exc:  # no report: the run died before writing one
+    print("  (no ingest report to read:", exc, ")")
+PY
     fi
 
     echo "Rebuilding data/interim/*.parquet..."
     if ! python -m src.data.build_interim --target all; then
-        echo "WARNING: build_interim failed — data/interim/*.parquet may be stale." >&2
+        echo "ERROR: build_interim failed — data/interim/*.parquet is missing or stale." >&2
+        status=1
     fi
 
     echo "Rebuilding data/processed/master_dataset.parquet..."
@@ -91,6 +109,11 @@ fi
 if [ ! -f data/interim/race_weather.csv ]; then
     echo "WARNING: data/interim/race_weather.csv missing — the wet-weather feature group won't compute for a materialized row. This alone does not fail provisioning: those features are excluded from the served model by default (see README's Data & ML Pipeline section), but app/upcoming_prediction_service.py's ensure_materialization_data() still loads this file unconditionally today, so its absence WILL 503 POST /predict. See docs/render_deployment.md." >&2
     status=1
+fi
+
+if [ "$status" -eq 0 ] && [ "$ingest_failed" -eq 1 ]; then
+    echo "WARNING: data/ is the LAST GOOD SNAPSHOT, not refreshed: ingest_jolpica.py failed (see above)." >&2
+    exit 2
 fi
 
 exit "$status"

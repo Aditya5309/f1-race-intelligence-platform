@@ -62,6 +62,14 @@ already implements exactly this contract at the application layer; this
 script is the same non-fatal philosophy one layer up, at the deployment
 level). Every other route is never affected by anything in this script.
 
+**A refused ingest is loud, not silent.** If `ingest_jolpica.py` refuses to
+write (a guard failed, or the source was unreachable), the build still
+succeeds and the last good snapshot is served, but
+`provision_upcoming_race_data.sh` exits `2` and `render_build.sh` prints a
+`STALE DATA` banner plus the ingest report's problems instead of
+"provisioned successfully". Exit `1` still means the data is missing or
+unusable. Search the build log for `STALE DATA` after a deploy.
+
 ## Render service configuration
 
 **Runtime:** Python (native — not Docker).
@@ -102,26 +110,26 @@ explicitly as a warning if it happens, rather than failing silently.
 
 ## Performance & trade-offs
 
-Measured directly (not estimated) against the real `data-seed` release
-asset and the real ingestion/rebuild pipeline, on a typical broadband
-connection:
+Measured, not estimated, on a developer machine on a typical broadband
+connection. Rows were measured at different times, as their notes say:
 
 | Step | Measured time | Notes |
 |---|---|---|
-| Download `data-seed.tar.gz` | ~1.2s | 20,531,056 bytes (~19.6 MiB) compressed |
-| Extract | ~0.2s | → a ~40 MB `data/` tree |
-| `scripts/ingest_jolpica.py` | ~30s | Dominated by per-upcoming-race status-check calls to jolpica-f1 (12 in the observed run), not data volume — scales with how many races have completed since the snapshot was taken, not with total dataset size |
+| Download `data-seed.tar.gz` | ~1.2s | Timed on the earlier, larger asset (20,531,056 bytes). The current packaging command produces 9,254,894 bytes (~8.8 MiB), built locally 2026-12-06; that archive's download has not been timed |
+| Extract | ~0.3s | → a ~29 MB `data/` tree (current packaging command, local) |
+| `scripts/ingest_jolpica.py` | ~125s | Measured 2026-12-05 on a developer machine, on a repaired local copy of `data/` (not the published asset, not on Render): 57 jolpica-f1 requests, 2s apart, to check a 22-round season with no new race. A 12-race backfill took about 80–90 requests, ~220s. Grows with the number of completed rounds in the season |
 | `src.data.build_interim --target all` | ~0.9s | Pure pandas transforms over already-local CSVs |
 | `src.pipelines.build_dataset` | ~1.0s | Join-only, no feature engineering |
-| **Data-provisioning total** | **~33s** | The four steps above, combined |
+| **Data-provisioning total** | **~2m 8s** | The four steps above, combined |
 | `pip install -r requirements.txt` (no cache, full `[dev]` extra) | ~2m 7s | Pre-existing cost, unrelated to this fix — dominates total build time |
-| **Estimated total build time** | **~2.5–3 min** | Provisioning + install |
+| **Estimated total build time** | **~4.5 min** | Provisioning + install |
 
 **Fit against Render's documented limits** ([Render build pipeline docs](https://render.com/docs/build-pipeline)):
-- **Build timeout: 120 minutes.** ~3 minutes used ⇒ roughly **40×** headroom.
+- **Build timeout: 120 minutes.** ~4.5 minutes used ⇒ roughly **25×** headroom.
 - **Build disk cap: 16 GB.** The installed dependency set (~1.5 GB, measured
-  in a clean venv with the full `[dev]` extra) plus the ~40 MB `data/` tree
-  ⇒ **~1.55 GB used, ~10%** of the cap.
+  in a clean venv with the full `[dev]` extra) plus the ~29 MB `data/` tree
+  and the Parquet files the build writes into it ⇒ **about 1.55 GB used,
+  ~10%** of the cap.
 
 Both fit comfortably, with large margin — this is not a close call.
 
@@ -136,7 +144,7 @@ Both fit comfortably, with large margin — this is not a close call.
   service, since a persistent disk mounts to the *runtime* instance, not
   the *build* environment. Concretely: the `data/races.csv`
   already-present check in `scripts/provision_upcoming_race_data.sh` is a
-  real optimization for local re-runs, but a no-op on Render — the ~33s
+  real optimization for local re-runs, but a no-op on Render — the ~2m 8s
   cost is paid on every single deploy, not just the first one. That's
   still comfortably cheap, so this is a documented characteristic, not a
   problem to fix.
@@ -149,18 +157,17 @@ Both fit comfortably, with large margin — this is not a close call.
   (the served model and every other route are entirely unaffected either
   way), but worth knowing if "next race" ever looks behind the real
   calendar: that means it's time to redeploy, not a bug in this script.
-- **jolpica-f1's 200 req/hour rate limit is not a concern at normal deploy
-  cadence** (a handful of races' worth of catch-up per deploy, per the
-  measured ~30s/12-call cost above) but would become one for a service
-  redeployed only rarely after a long idle period, or redeployed
-  repeatedly in a short window (e.g. rapid iterative deploys while
-  debugging something unrelated) — each still pays the same ~30s
-  status-check cost regardless of whether anything new is actually found.
-- **The seed asset carries ~33 MB this pipeline never reads**
-  (`archive.zip` — the original raw download — plus `lap_times.csv`, and a
-  few other CSVs outside the 9 tables `src.integration.build_master_dataset`
-  actually joins on). Harmless at this size (a ~20MB download either way
-  is trivial against the limits above), but a leaner Render-specific seed
+- **jolpica-f1's 500 req/hour rate limit is not a concern at normal deploy
+  cadence** but could become one for a service redeployed repeatedly in a
+  short window (e.g. rapid iterative deploys while debugging something
+  unrelated): each deploy pays the season check (57 requests for 22
+  completed rounds) whether or not anything new is found, so about 8 such
+  deploys fit in an hour.
+- **The seed asset carries ~25.5 MB of CSVs this pipeline never reads**
+  (mostly `lap_times.csv`, plus `pit_stops.csv`, `constructor_results.csv`,
+  `sprint_results.csv` and `seasons.csv`, all outside the 9 tables
+  `src.integration.build_master_dataset` joins on). Harmless at this size (a
+  ~9 MB download is trivial against the limits above), but a leaner Render-specific seed
   containing only the required tables would shrink both the download and
   the extracted footprint further — a real future optimization, not
   implemented here since there's no measured need for it.
@@ -175,15 +182,19 @@ Both fit comfortably, with large margin — this is not a close call.
 
 ## One-time verification
 
-The durable `data-seed` release asset (as of this writing) already
-contains a precomputed `data/processed/master_dataset.parquet` and
-`data/interim/race_weather.csv` from when it was last packaged — so the
-very first Render build after adding this script should succeed without
-needing `scripts/ingest_jolpica.py` or the rebuild steps to do anything
-beyond a routine incremental refresh. If the seed is ever refreshed
-without those two paths (see Part 1 of
-[docs/retrain_workflow_setup.md](retrain_workflow_setup.md) for the
-packaging commands), re-run `src.data.build_interim`/
-`src.pipelines.build_dataset` once against a full local `data/` tree
-before re-uploading it, or `POST /predict` will 503 on Render until the
-next successful `ingest_jolpica.py` + rebuild pass fills the gap back in.
+A `data-seed` asset packaged with the command in Part 1 of
+[docs/retrain_workflow_setup.md](retrain_workflow_setup.md) holds the raw CSVs
+and `data/interim/race_weather.csv`, but no `data/processed/` and no interim
+Parquet files: every build recreates those (step 3 above). So on the first
+build after an upload, check the log for:
+
+- no `data/interim/race_weather.csv missing` warning (no step rebuilds that
+  file, and `POST /predict` returns 503 without it);
+- no `build_dataset failed` error (`POST /predict` returns 503 without the
+  master dataset);
+- no `ingest_jolpica.py failed` warning. Ingestion compares the seed's
+  current-season rows with the source and fails if they differ; the snapshot is
+  then used as is, so repair the data and upload the seed again.
+
+An asset uploaded before this packaging command may also contain `archive.zip`
+and prebuilt Parquet files. The build does not need them.

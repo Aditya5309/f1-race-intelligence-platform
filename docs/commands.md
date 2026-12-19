@@ -152,6 +152,9 @@ success does it touch `artifacts/serving/`.
 python scripts/ingest_jolpica.py                       # all missing completed races
 python scripts/ingest_jolpica.py --dry-run             # fetch + report, no write
 python scripts/ingest_jolpica.py --year 2026 --round 7 # one race only
+python scripts/ingest_jolpica.py --refetch 1179         # replace one race's rows (repeatable)
+python scripts/ingest_jolpica.py --accept-reschedule 1190
+python scripts/ingest_jolpica.py --retire 1190          # cancelled race
 
 # The atomic ingest -> rebuild -> track -> refresh -> register orchestrator
 python scripts/refresh_and_freeze.py                    # manual mode: exports immediately

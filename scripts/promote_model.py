@@ -265,7 +265,8 @@ def check_schema_and_predictions(model, features: pd.DataFrame) -> None:
     """Check 2: predict_race() on real races — schema validation, no NaN,
     sums to 1 (all enforced inside predict_race itself), and NOT uniform
     across the field (the one thing predict_race does not check itself)."""
-    race_ids = features["raceId"].drop_duplicates().sort_values()
+    # Most recent by (year, round): raceId order is not chronological.
+    race_ids = features.drop_duplicates("raceId").sort_values(["year", "round"])["raceId"]
     sample = race_ids.tail(SMOKE_RACE_SAMPLE)
     if sample.empty:
         raise PromotionRefused(f"No races found in {len(features)} rows to smoke-test against.")

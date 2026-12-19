@@ -230,7 +230,9 @@ def score_new_races(
         })
 
     updated = pd.concat([existing, pd.DataFrame(new_report_rows)], ignore_index=True)
-    updated = updated.sort_values("race_id").reset_index(drop=True)
+    # Chronological order. race_id is not: a race added mid-season gets a
+    # higher id than races held after it.
+    updated = updated.sort_values(["year", "round"]).reset_index(drop=True)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     updated.to_csv(report_path, index=False)
     return updated

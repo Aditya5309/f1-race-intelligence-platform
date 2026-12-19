@@ -169,6 +169,23 @@ def test_scores_new_completed_races_one_row_each(fitted_bundle, tmp_path):
     assert result["top1_accuracy"].mean() == pytest.approx(expected["top1_accuracy"])
 
 
+def test_report_is_ordered_by_round_not_race_id(fitted_bundle, tmp_path):
+    """A race added mid-season has a higher raceId than later races."""
+    era_year = _ONGOING.start_year
+    inserted, later = era_year * 10 + 9, era_year * 10 + 2
+    features = _synthetic_races(era_year, [inserted, later])   # rounds 1 and 2
+    features_path = tmp_path / "features.parquet"
+    features.to_parquet(features_path, index=False)
+
+    result = season_tracking.score_new_races(
+        alias="Staging", bundle_root=fitted_bundle, features_path=features_path,
+        master_path=tmp_path / "absent.parquet", report_path=tmp_path / "report.csv",
+    )
+
+    assert result["race_id"].tolist() == [inserted, later]
+    assert result["round"].tolist() == [1, 2]
+
+
 def test_idempotent_rerun_does_not_rescore_or_duplicate(fitted_bundle, tmp_path):
     era_year = _ONGOING.start_year
     features = _synthetic_races(era_year, [era_year * 10 + 1])
