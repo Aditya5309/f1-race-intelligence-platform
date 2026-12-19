@@ -7,10 +7,11 @@ for on its first real run._
 ## Why manual steps are needed at all
 
 `data/` is entirely gitignored — a fresh GitHub Actions
-checkout has none of it. `scripts/ingest_jolpica.py` only **backfills races
-missing from an existing `data/` tree**; it is not a full-history bootstrap
-(jolpica-f1's unauthenticated rate limit is 200 requests/hour, and a full
-history pull needs ~4,700 requests — over 24 hours, impractical for a
+checkout has none of it. `scripts/ingest_jolpica.py` **adds races missing
+from an existing `data/` tree** and checks the current seasons' stored ones;
+it is not a full-history bootstrap
+(jolpica-f1's unauthenticated rate limit is 500 requests/hour, and a full
+history pull needs ~4,700 requests — over 9 hours, impractical for a
 weekly job). `retrain.yml` persists `data/` across runs via a GitHub
 Actions cache, but **that cache starts out empty** — it has to be seeded
 once, manually, before the first scheduled or dispatched run can find any
@@ -69,12 +70,15 @@ GitHub Releases don't expire the way Action cache entries do, so this
 removes the recurring fragility rather than just papering over one
 incident.
 
-**`scripts/ingest_jolpica.py` is completely unmodified by this fix** — the
-fallback only ever hands it the same shape of already-existing `data/`
+**The fallback needs nothing special from `scripts/ingest_jolpica.py`** — it
+only ever hands it the same shape of already-existing `data/`
 tree it always expected; whatever races completed between the release
 snapshot's build date and now, it backfills exactly as it always does.
-For any realistic gap (days to a few weeks) that's a handful of races,
-nowhere near jolpica-f1's rate limit.
+For any realistic gap (days to a few weeks) that's a handful of races:
+about 60 requests for the season check plus 4 per new race, against
+jolpica-f1's 500 per hour. If the snapshot's stored rows no longer match the
+source, ingestion fails until the snapshot is repaired and re-seeded (see
+"When ingestion fails a guard").
 
 The fallback logs a visible `::warning::` when it fires — it is
 deliberately not silent, so a human notices "the cache was evicted and
@@ -119,6 +123,43 @@ Check whether data/ actually restored
 
 ---
 
+## When ingestion fails a guard
+
+`scripts/ingest_jolpica.py` reconciles `races.csv` with the source calendar on
+(season, date, circuit) before ingesting. Any mismatch fails the run, changes no
+data file and lists the problems in `ingest_report/summary.json`, whose
+`committed` and `reason` fields say whether `data/` was written. Errors from the
+source are reported the same way. Files are replaced all together, and any
+write error restores the originals. If the process is killed mid-write, restore
+from the `*.bak` copies left in `data/`; later runs warn while any `*.bak` or
+`*.tmp` file is there.
+
+Next season's calendar is synced and checked on its own: a source error or a
+data disagreement there does not fail the run. It appears as a `::warning::`
+annotation naming the failed step, a line in the job summary and
+`season_warnings` in the report. Any other error fails the run.
+
+Every run also compares each completed race of the current seasons with the
+source (finishing order (positionOrder), positionText, points and laps, qualifying
+positions, both standings; not status text). A full season costs about 60 requests against the limit of 500 per
+hour; the report's `requests` field has the exact count.
+
+| Problem | Action |
+|---|---|
+| A race has a new date | `--accept-reschedule <raceId>` (only if it has no results) |
+| A race is gone from the source calendar (cancelled) | `--retire <raceId>` |
+| Unknown circuitRef | add the circuit to `circuits.csv` |
+| `new race precedes races that already have results … repair by hand` (what a cache holding results under shifted raceIds reports, e.g. Sepang 2026-10-04) | do not edit the rows or use flags. Set the bad `data/` aside and start from a copy with no results dated on or after the named race (a backup, or the `data-seed` asset if it is old enough). Run ingestion without flags, run the `--refetch` flags it lists, rerun without flags until it passes, then re-seed (Part 1) so the repaired tree is the newest `f1-data-` cache |
+| Stored classification differs from the source (results, qualifying or standings: disqualification, correction) | run the `--refetch` flags the failure lists, in one command, then rerun without flags. A refetched row keeps its stored status only when position, positionText and laps match the source (each kept value is logged), otherwise it takes the source's coarse value; a blank source field replaces a stored one, so read the listed differences first |
+| A correction in an earlier, already complete season | `--refetch <raceId>`; only the refetched races of that season are checked |
+| Results still missing 72 hours after the start | check the source; rerun once published |
+| Upcoming race's qualifying is short or empty (a warning, not a failure) | nothing: the next run looks again |
+
+The workflow takes no flags, so apply them to a local `data/` tree, then
+re-seed (Part 1).
+
+---
+
 ## Part 1 — Seed the `data/` cache (one-time, before the first run)
 
 ### Cache key this reads/writes (confirm against the workflow file, don't trust this doc if they ever diverge)
@@ -142,21 +183,24 @@ comment at the top of `retrain.yml` for the full reasoning.)
 ### Step 1 — Package your local `data/` tree
 
 Run this from the repo root. It excludes `archive.zip` (the original raw
-download, not read by the pipeline) and `interim/`/`processed/` (rebuilt
-fresh by every retrain run regardless — no point seeding stale copies):
+download, not read by the pipeline), `processed/` and the interim Parquet files
+(all rebuilt by every run), and any `*.bak`/`*.tmp` left by an interrupted
+ingestion. It **keeps** `data/interim/race_weather.csv`: no
+pipeline step rebuilds that file, and the feature build fails without it.
 
 ```bash
 tar -czf data-seed.tar.gz \
   --exclude='data/archive.zip' \
-  --exclude='data/interim' \
   --exclude='data/processed' \
+  --exclude='data/interim/*.parquet' \
   --exclude='data/.gitkeep' \
+  --exclude='*.bak' \
+  --exclude='*.tmp' \
   data
 ```
 
-Verified locally: this produces a ~9MB archive containing exactly the 14
-top-level Ergast CSVs, and round-trips correctly (`tar -xzf data-seed.tar.gz`
-from an empty directory reproduces `data/*.csv` exactly).
+Check the archive before uploading: `tar -tzf data-seed.tar.gz` should list the
+top-level CSVs and `data/interim/race_weather.csv`.
 
 ### Step 2 — Upload it as a GitHub Release asset
 
@@ -240,7 +284,7 @@ id first if anything else has run in between).
 | **Restore data/ cache** | Log line showing a cache hit against a key starting `f1-data-` (the seed entry, on this first run) | "Cache not found for input keys" — not itself a failure anymore (see the two rows below): the seed (Part 1) wasn't completed, or the cache was evicted since the last run. |
 | **Check whether data/ actually restored** | Passes silently, `restored=true` — data/ came from the cache | `::warning::data/ Actions cache... was empty or evicted — falling back...` plus `restored=false` — not a job failure, triggers the fallback step below. If you see this often, the cache is being evicted faster than expected; see the "Cache eviction and the automatic recovery path" section above. |
 | **Fall back to the data-seed release asset (cache miss)** | Only runs when the check above found `restored=false`; recovers `data/` from the release asset (same source as Part 1) and prints "data/ snapshot looks complete" | `::error::data/$f.csv missing...` and the job stops — the release asset itself is missing/broken, a genuine "go fix Part 1's asset" case, not something this fallback can recover from. |
-| **Ingest + rebuild + freeze** (the longest step, several minutes) | Prints each of `refresh_and_freeze.py`'s 8 sub-steps passing: ingestion (reports races fetched or "Nothing to ingest" if fully caught up), `build_interim`, `build_dataset`, `features.pipeline`, current-era season tracking (scores any newly completed race against the bundle that was already served — see `src/models/season_tracking.py`), runtime features-snapshot refresh (`scripts/refresh_features_snapshot.py` — always, independent of promotion), display-data refresh, and finally `Registered f1-winner vN as @Staging` | Any sub-step's own error surfaces here and stops the job (the orchestrator halts at the first failure, per its own design — nothing after a failed step runs). A jolpica-f1 API error here most likely means you've hit its 200 req/hour rate limit — wait and re-dispatch. |
+| **Ingest + rebuild + freeze** (the longest step, several minutes) | Prints each of `refresh_and_freeze.py`'s 8 sub-steps passing: ingestion (reports races fetched or "Nothing to ingest" if fully caught up), `build_interim`, `build_dataset`, `features.pipeline`, current-era season tracking (scores any newly completed race against the bundle that was already served — see `src/models/season_tracking.py`), runtime features-snapshot refresh (`scripts/refresh_features_snapshot.py` — always, independent of promotion), display-data refresh, and finally `Registered f1-winner vN as @Staging` | Any sub-step's own error surfaces here and stops the job (the orchestrator halts at the first failure, per its own design — nothing after a failed step runs). A jolpica-f1 API error here most likely means you've hit its 500 req/hour rate limit — wait and re-dispatch. |
 | **Upload ingestion report** | An `ingest-report-<run-id>` artifact appears on the run's summary page — download with `gh run download <run-id> -n ingest-report-<run-id>` for `summary.json` (race/row counts, skipped races) plus one CSV per endpoint of exactly the new rows this run fetched (never the full `data/` tree). Runs even if a later step fails (`if: always()`) — it's independent visibility into ingestion, not a gate. | `if-no-files-found: warn` — a missing artifact means ingestion itself never got far enough to write a report (check the step above for the real error); this step itself does not fail the job. |
 | **Save data/ cache** | Runs regardless of the step above (marked `if: always()`) — confirms a new cache entry was saved | Should not fail; if it does, it's a GitHub Actions infrastructure issue, not this project's code. |
 | **Open PR: refresh display data, features snapshot, tracking set** | A PR appears against `main`, branch `scheduled-retrain/data-refresh`, scoped to ONLY `artifacts/display/`, `artifacts/features.parquet`, `artifacts/tracking/` — **unconditional**, no `if:` tying it to promotion (Part 1 fix: this is "current vs. stale" ground-truth data, not a quality judgment, so it must not be silently discarded just because that week's model candidate is refused). Still human-reviewed like everything else, not auto-merged. If there's nothing new (e.g. `--skip-ingest` locally, or a week with zero completed races), the action exits silently — no empty PR. | Same permissions note as the model-promotion PR below. If this PR is missing on a week where you know new data was ingested, check this step's own log — it runs unless a REQUIRED step before it (ingestion through display refresh) failed outright. |
@@ -273,7 +317,7 @@ yourself.** Concretely, tracing the actual mechanism:
   own ephemeral checkout** — this is not visible anywhere outside that one
   job until something explicitly commits and pushes it.
 - The only step that turns those local file changes into anything
-  persistent is `peter-evans/create-pull-request@v6`, which — true to its
+  persistent is `peter-evans/create-pull-request@v8`, which — true to its
   name — **opens a pull request**. It does not merge, does not push
   directly to `main`, and `main` itself is not the branch it commits to
   (it creates/pushes `scheduled-retrain/staging` and opens a PR from

@@ -8,11 +8,11 @@
 # the restore/fallback steps below:
 # `data/` is entirely gitignored and does not exist on a fresh
 # GitHub-hosted runner checkout, but scripts/ingest_jolpica.py requires
-# the existing data/*.csv files to already be present (it only backfills
-# races MISSING from them — it is not a full-history bootstrap, and a
-# full historical pull would need ~4,700 jolpica-f1 requests against its
-# 200/hour unauthenticated rate limit, over 24 hours, wildly impractical
-# for a weekly job). This workflow persists data/ across runs via a
+# the existing data/*.csv files to already be present (it adds races
+# MISSING from them and checks the current seasons' stored ones — it is
+# not a full-history bootstrap, and a full historical pull would need
+# ~4,700 jolpica-f1 requests against its 500/hour unauthenticated rate
+# limit, over 9 hours, impractical for a weekly job). This workflow persists data/ across runs via a
 # GitHub Actions cache — but GitHub evicts cache entries unused for
 # ~7 days, the SAME interval as this workflow's own weekly schedule,
 # leaving no margin against ordinary scheduling jitter. A real production
@@ -32,11 +32,10 @@
 # the SAME durable GitHub Release asset `.github/workflows/seed-data-
 # cache.yml` uses (GitHub Releases don't expire the way Action cache
 # entries do), via the shared `.github/actions/restore-data-seed`
-# composite action. `ingest_jolpica.py` itself is untouched — the
-# fallback only ever hands it the same kind of existing data/ tree it
-# already expects; catching up on however many weeks elapsed since the
-# release snapshot was built is well within its normal incremental-backfill
-# contract for any realistic gap (a few races, not thousands of requests).
+# composite action. The fallback hands `ingest_jolpica.py` the same kind
+# of existing data/ tree it already expects; catching up on the weeks since
+# the release snapshot was built takes tens of requests, not thousands.
+# A snapshot whose stored rows disagree with the source fails ingestion.
 # `seed-data-cache.yml` remains the tool for an EXPLICIT re-seed from a
 # freshly-rebuilt local data/ tree — this fallback is for unattended
 # eviction recovery only, not a replacement for it.
@@ -121,8 +120,8 @@ jobs:
 
       # Self-healing fallback (see the top-of-file note): recovers data/
       # from the SAME durable release asset seed-data-cache.yml uses.
-      # ingest_jolpica.py itself is unmodified — this only ever hands it
-      # the same kind of existing data/ tree it already expects. The
+      # This hands ingest_jolpica.py the same kind of existing data/ tree
+      # it already expects. The
       # composite action's own sanity check fails the job loudly (naming
       # the missing file) if the release asset is ALSO somehow broken —
       # that combination (cache evicted AND release asset invalid) is a

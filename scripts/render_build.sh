@@ -29,13 +29,25 @@ pip install -e .
 
 echo
 echo "=== Provisioning data/ for POST /predict (best-effort) ==="
-if bash scripts/provision_upcoming_race_data.sh; then
-    echo "data/ provisioned successfully — POST /predict and GET /races/upcoming should serve real predictions."
-else
-    echo "WARNING: data/ provisioning failed or was incomplete." >&2
-    echo "Every other route is unaffected. POST /predict and GET /races/upcoming will" >&2
-    echo "return 503 until this is resolved — see docs/render_deployment.md." >&2
-fi
+provision_status=0
+bash scripts/provision_upcoming_race_data.sh || provision_status=$?
+case "$provision_status" in
+    0)
+        echo "data/ provisioned successfully — POST /predict and GET /races/upcoming should serve real predictions."
+        ;;
+    2)
+        echo "!!! WARNING: STALE DATA — data/ was NOT refreshed. !!!" >&2
+        echo "ingest_jolpica.py refused to write (see the problems above), so POST /predict" >&2
+        echo "and GET /races/upcoming serve the last good snapshot and may miss the most" >&2
+        echo "recent race weekend. The build is NOT failed. Fix the data-seed release or" >&2
+        echo "run the ingest with --refetch, then redeploy — see docs/render_deployment.md." >&2
+        ;;
+    *)
+        echo "WARNING: data/ provisioning failed or was incomplete." >&2
+        echo "Every other route is unaffected. POST /predict and GET /races/upcoming will" >&2
+        echo "return 503 until this is resolved — see docs/render_deployment.md." >&2
+        ;;
+esac
 
 echo
 echo "=== Build complete ==="
